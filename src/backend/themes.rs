@@ -6,7 +6,7 @@
 //! properties are used here; properties this build doesn't draw (animations
 //! and patterns) are accepted and ignored.
 
-use crate::state::AppState;
+use crate::state::{AppState, Theme};
 use anyhow::{Context, anyhow};
 use gtk::gdk;
 use gtk::glib;
@@ -112,6 +112,7 @@ pub fn import(state: &AppState, file: &Path) -> anyhow::Result<()> {
     let unique_css = replace_css_name(&css, &stem);
     fs::write(&dest, unique_css).context("Couldn't write the theme")?;
     load(state);
+    state.set_theme(Theme::Imported);
     state.set_imported_theme(stem);
     Ok(())
 }
