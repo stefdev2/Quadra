@@ -40,6 +40,7 @@ mod runners;
 mod server_history;
 mod server_location;
 mod telemetry;
+pub mod theme_maker;
 pub mod themes;
 mod updater;
 mod web_window;
@@ -215,31 +216,40 @@ fn update_darwin_base_before_launch(
 }
 
 pub fn install(state: &AppState, client: Client) {
-    let runner = selected_runner(state);
-    let should_install_quadra_rosemary = runner
-        .as_ref()
-        .is_some_and(|runner| runner.is_quadra() && !runner.is_installed());
-    let installed_rosemary = runner
-        .filter(Runner::is_installed)
-        .map(|runner| runner.executable);
-    let prefix_without_darwin_base =
-        prefix::directory_for(&state.prefix()).filter(|_| !state.darwin_base_installed());
     let client_is_missing = !state.is_installed(client);
+
+    #[cfg(not(target_os = "windows"))]
+    let (should_install_quadra_rosemary, installed_rosemary, prefix_without_darwin_base) = {
+        let runner = selected_runner(state);
+        (
+            runner
+                .as_ref()
+                .is_some_and(|runner| runner.is_quadra() && !runner.is_installed()),
+            runner
+                .filter(Runner::is_installed)
+                .map(|runner| runner.executable),
+            prefix::directory_for(&state.prefix()).filter(|_| !state.darwin_base_installed()),
+        )
+    };
 
     run_task(
         state,
         move |progress| {
-            let rosemary = if should_install_quadra_rosemary {
-                quadra_rosemary::install_latest(progress)?;
-                Some(quadra_rosemary::executable())
-            } else {
-                installed_rosemary
-            };
-
-            if let (Some(rosemary), Some(prefix_directory)) = (rosemary, prefix_without_darwin_base)
+            #[cfg(not(target_os = "windows"))]
             {
-                progress.step("Setting up the prefix");
-                prefix::install_darwin_base(&rosemary, &prefix_directory)?;
+                let rosemary = if should_install_quadra_rosemary {
+                    quadra_rosemary::install_latest(progress)?;
+                    Some(quadra_rosemary::executable())
+                } else {
+                    installed_rosemary
+                };
+
+                if let (Some(rosemary), Some(prefix_directory)) =
+                    (rosemary, prefix_without_darwin_base)
+                {
+                    progress.step("Setting up the prefix");
+                    prefix::install_darwin_base(&rosemary, &prefix_directory)?;
+                }
             }
 
             if client_is_missing {
@@ -325,6 +335,16 @@ fn runner_upkeep(state: &AppState) -> RunnerUpkeep {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn prepare_runner(
+    runner: Runner,
+    _upkeep: &RunnerUpkeep,
+    _progress: &Progress,
+) -> anyhow::Result<Runner> {
+    Ok(runner)
+}
+
+#[cfg(not(target_os = "windows"))]
 fn prepare_runner(
     runner: Runner,
     upkeep: &RunnerUpkeep,

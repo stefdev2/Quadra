@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 const PREVIEW_WIDTH: i32 = 132;
 const PREVIEW_HEIGHT: i32 = 76;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 enum Pick {
     Built(Theme),
     Named(String),
@@ -130,7 +130,7 @@ pub fn theme_gallery(state: &AppState) -> gtk::FlowBox {
                 child.set_child(Some(&card_widget(&card)));
                 child.set_tooltip_text(Some(&card.label));
                 gallery.append(&child);
-                picks.push(card.pick);
+                picks.push(card.pick.clone());
             }
             shown.replace(picks);
             updating.set(false);

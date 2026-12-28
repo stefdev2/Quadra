@@ -96,13 +96,70 @@ pub fn load(state: &AppState) {
 }
 
 pub fn import(state: &AppState, file: &Path) -> anyhow::Result<()> {
-    let theme = read_theme(file)?;
-    let file_name = file.file_name().context("The theme file has no name")?;
+    let _ = read_theme(file)?;
     fs::create_dir_all(folder()).context("Couldn't make Quadra's themes folder")?;
-    fs::copy(file, folder().join(file_name)).context("Couldn't copy the theme")?;
+    let dest = unique_theme_file(folder(), file)?;
+
+    // Make the theme name unique inside the CSS too, so two imports of the
+    // same theme don't collapse into one gallery entry.
+    let css =
+        fs::read_to_string(file).with_context(|| format!("Couldn't read {}", file.display()))?;
+    let stem = dest
+        .file_stem()
+        .context("The theme file has no stem")?
+        .to_string_lossy()
+        .to_string();
+    let unique_css = replace_css_name(&css, &stem);
+    fs::write(&dest, unique_css).context("Couldn't write the theme")?;
     load(state);
-    state.set_imported_theme(theme.name);
+    state.set_imported_theme(stem);
     Ok(())
+}
+
+/// Replaces the `--name: "old";` declaration in CSS text with a new name.
+fn replace_css_name(css: &str, new_name: &str) -> String {
+    let mut result = String::with_capacity(css.len());
+    let mut start = 0;
+    while let Some(pos) = css[start..].find("--name:") {
+        let abs = start + pos;
+        result.push_str(&css[start..abs]);
+        result.push_str("--name: \"");
+        result.push_str(new_name);
+        result.push_str("\"");
+        // Skip past the old value (whitespace + optional quoted string).
+        let after = &css[abs + "--name:".len()..];
+        let ws = after.find(|c: char| !c.is_ascii_whitespace()).unwrap_or(0);
+        let after_ws = &after[ws..];
+        if let Some(q_start) = after_ws.find(|c| c == '"' || c == '\'') {
+            let quote = after_ws.as_bytes()[q_start] as char;
+            let rest = &after_ws[q_start + 1..];
+            if let Some(q_end) = rest.find(quote) {
+                start = abs + "--name:".len() + ws + q_start + 1 + q_end + 1;
+            } else {
+                start = abs + "--name:".len() + ws + after_ws.len();
+            }
+        } else {
+            start = abs + "--name:".len() + ws + after_ws.len();
+        }
+    }
+    result.push_str(&css[start..]);
+    result
+}
+
+fn unique_theme_file(folder: PathBuf, file: &Path) -> anyhow::Result<PathBuf> {
+    let file_name = file.file_name().context("The theme file has no name")?;
+    let stem = file_name
+        .to_string_lossy()
+        .strip_suffix(".css")
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| file_name.to_string_lossy().to_string());
+    let mut counter = 1;
+    let mut name = file_name.to_string_lossy().to_string();
+    while folder.join(&name).exists() {
+        name = format!("{} ({counter}).css", stem);
+        counter += 1;
+    }
+    Ok(folder.join(name))
 }
 
 pub fn remove(state: &AppState, name: &str) -> anyhow::Result<()> {

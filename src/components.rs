@@ -14,5 +14,6 @@ pub mod logs_dialog;
 pub mod play_action;
 pub mod roblox_status;
 pub mod scene_backdrop;
+pub mod theme_maker;
 pub mod tray;
 pub mod update_banner;

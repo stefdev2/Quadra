@@ -2,6 +2,7 @@ use super::bound_rows::{number_row, switch_row};
 use super::theme_gallery::theme_gallery;
 use crate::backend::{fonts, themes};
 use crate::components::file_row::{Pick, file_row};
+use crate::components::theme_maker;
 use crate::state::{AppState, TEXT_SIZE_STEP, TEXT_SIZES, Theme};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -23,6 +24,7 @@ pub fn appearance_group(state: &AppState) -> adw::PreferencesGroup {
         .child(&theme_gallery(state))
         .build();
     group.add(&gallery_row);
+    group.add(&theme_maker::new_theme_button(state));
 
     let text_size = number_row(
         state,
@@ -54,7 +56,7 @@ pub fn appearance_group(state: &AppState) -> adw::PreferencesGroup {
 fn import_theme_row(state: &AppState) -> adw::ActionRow {
     let row = adw::ActionRow::builder()
         .title("Import a theme")
-        .subtitle("A CSS file that sets --window, --accent and friends")
+        .subtitle("A CSS file or a .quadratheme file")
         .activatable(true)
         .build();
     row.add_suffix(&gtk::Image::from_icon_name("document-open-symbolic"));
@@ -62,10 +64,16 @@ fn import_theme_row(state: &AppState) -> adw::ActionRow {
         #[weak]
         state,
         move |row| {
-            choose_file(row, &["css"], &state, |state, file| {
-                // Importing selects the new theme, so show it.
-                themes::import(state, file)?;
-                state.set_theme(Theme::Imported);
+            choose_file(row, &["css", "quadratheme"], &state, |state, file| {
+                let extension = file.extension().and_then(|ext| ext.to_str()).unwrap_or("");
+                if extension.eq_ignore_ascii_case("quadratheme") {
+                    let maker = crate::backend::theme_maker::import(file)?;
+                    crate::backend::theme_maker::apply(state, &maker)?;
+                } else {
+                    // Importing selects the new theme, so show it.
+                    themes::import(state, file)?;
+                    state.set_theme(Theme::Imported);
+                }
                 Ok(())
             })
         }
@@ -101,9 +109,7 @@ fn remove_theme_row(state: &AppState) -> adw::ActionRow {
             row,
             move |state| {
                 let name = state.imported_theme();
-                row.set_visible(
-                    state.theme() == Theme::Imported && state.imported_themes().contains(&name),
-                );
+                row.set_visible(state.theme() == Theme::Imported && !name.is_empty());
             }
         ),
     );

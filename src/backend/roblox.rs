@@ -11,7 +11,12 @@ use std::fs::{self, File};
 use std::path::PathBuf;
 
 const LATEST_RELEASE_BASE_URL: &str = "https://clientsettingscdn.roblox.com/v2/client-version";
+
+#[cfg(target_os = "windows")]
+const DOWNLOAD_BASE_URL: &str = "https://setup.rbxcdn.com/win";
+#[cfg(not(target_os = "windows"))]
 const DOWNLOAD_BASE_URL: &str = "https://setup.rbxcdn.com/mac";
+
 const INSTALLED_RELEASE_FILE: &str = "release.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +26,7 @@ pub struct RobloxRelease {
     pub client_version_upload: String,
 }
 
+#[cfg(not(target_os = "windows"))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Build {
@@ -29,6 +35,7 @@ pub enum Build {
     Arm64,
 }
 
+#[cfg(not(target_os = "windows"))]
 impl Build {
     pub fn for_this_computer() -> Self {
         match std::env::consts::ARCH {
@@ -46,6 +53,14 @@ impl Build {
 }
 
 #[derive(Serialize, Deserialize)]
+#[cfg(target_os = "windows")]
+struct InstalledRelease {
+    #[serde(flatten)]
+    release: RobloxRelease,
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg(not(target_os = "windows"))]
 struct InstalledRelease {
     #[serde(flatten)]
     release: RobloxRelease,
@@ -62,6 +77,25 @@ struct ClientFiles {
 }
 
 fn files_of(client: Client) -> ClientFiles {
+    #[cfg(target_os = "windows")]
+    match client {
+        Client::Player => ClientFiles {
+            release_channel: "WindowsPlayer",
+            archive_suffix: "RobloxPlayer.zip",
+            app_name: "RobloxPlayerBeta.exe",
+            executable_inside_app: "RobloxPlayerBeta.exe",
+            directory: paths::roblox_directory(),
+        },
+        Client::Studio => ClientFiles {
+            release_channel: "WindowsStudio",
+            archive_suffix: "RobloxStudio.zip",
+            app_name: "RobloxStudioBeta.exe",
+            executable_inside_app: "RobloxStudioBeta.exe",
+            directory: paths::studio_directory(),
+        },
+    }
+
+    #[cfg(not(target_os = "windows"))]
     match client {
         Client::Player => ClientFiles {
             release_channel: "MacPlayer",
@@ -92,7 +126,11 @@ pub fn installed_release(client: Client) -> Option<RobloxRelease> {
     }
     let release = fs::read_to_string(files.directory.join(INSTALLED_RELEASE_FILE)).ok()?;
     let installed: InstalledRelease = toml::from_str(&release).ok()?;
-    (installed.build == Build::for_this_computer()).then_some(installed.release)
+    #[cfg(not(target_os = "windows"))]
+    if installed.build != Build::for_this_computer() {
+        return None;
+    }
+    Some(installed.release)
 }
 
 pub fn latest_release(client: Client) -> anyhow::Result<RobloxRelease> {
@@ -112,14 +150,14 @@ pub fn install(client: Client, release: &RobloxRelease, progress: &Progress) -> 
     let name = client.name();
     let archive_name = format!("{}-{}", release.client_version_upload, files.archive_suffix);
     let archive = paths::downloads_directory().join(&archive_name);
-    let build = Build::for_this_computer();
     let is_update = installed_release(client).is_some();
     if is_update {
         progress.step(format!("Downloading the {name} {} update", release.version));
     } else {
         progress.step(format!("Downloading {name} {}", release.version));
     }
-    download_file(&build.download_url(&archive_name), &archive, progress)?;
+    let url = download_url(&archive_name);
+    download_file(&url, &archive, progress)?;
 
     if is_update {
         progress.step(format!("Updating {name} to {}", release.version));
@@ -147,13 +185,25 @@ pub fn install(client: Client, release: &RobloxRelease, progress: &Progress) -> 
     fs::write(
         files.directory.join(INSTALLED_RELEASE_FILE),
         toml::to_string(&InstalledRelease {
+            #[cfg(not(target_os = "windows"))]
+            build: Build::for_this_computer(),
             release: release.clone(),
-            build,
         })?,
     )?;
     let _ = fs::remove_file(&archive);
 
     Ok(())
+}
+
+fn download_url(archive_name: &str) -> String {
+    #[cfg(target_os = "windows")]
+    {
+        format!("{DOWNLOAD_BASE_URL}/{archive_name}")
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Build::for_this_computer().download_url(archive_name)
+    }
 }
 
 pub fn install_or_update(
@@ -185,6 +235,7 @@ mod tests {
         let installed: InstalledRelease =
             toml::from_str("version = \"0.700.0\"\nclientVersionUpload = \"version-abc\"\n")
                 .unwrap();
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(installed.build, Build::Intel);
         assert_eq!(installed.release.client_version_upload, "version-abc");
     }
@@ -192,26 +243,38 @@ mod tests {
     #[test]
     fn the_build_is_recorded_beside_the_release() {
         let written = toml::to_string(&InstalledRelease {
+            #[cfg(not(target_os = "windows"))]
+            build: Build::Arm64,
             release: RobloxRelease {
                 version: "0.700.0".to_owned(),
                 client_version_upload: "version-abc".to_owned(),
             },
-            build: Build::Arm64,
         })
         .unwrap();
         let read: InstalledRelease = toml::from_str(&written).unwrap();
+        #[cfg(not(target_os = "windows"))]
         assert_eq!(read.build, Build::Arm64);
     }
 
     #[test]
     fn each_build_downloads_from_its_own_folder() {
-        assert_eq!(
-            Build::Intel.download_url("version-abc-RobloxPlayer.zip"),
-            "https://setup.rbxcdn.com/mac/version-abc-RobloxPlayer.zip"
-        );
-        assert_eq!(
-            Build::Arm64.download_url("version-abc-RobloxPlayer.zip"),
-            "https://setup.rbxcdn.com/mac/arm64/version-abc-RobloxPlayer.zip"
-        );
+        #[cfg(not(target_os = "windows"))]
+        {
+            assert_eq!(
+                Build::Intel.download_url("version-abc-RobloxPlayer.zip"),
+                "https://setup.rbxcdn.com/mac/version-abc-RobloxPlayer.zip"
+            );
+            assert_eq!(
+                Build::Arm64.download_url("version-abc-RobloxPlayer.zip"),
+                "https://setup.rbxcdn.com/mac/arm64/version-abc-RobloxPlayer.zip"
+            );
+        }
+        #[cfg(target_os = "windows")]
+        {
+            assert_eq!(
+                download_url("version-abc-RobloxPlayer.zip"),
+                "https://setup.rbxcdn.com/win/version-abc-RobloxPlayer.zip"
+            );
+        }
     }
 }
