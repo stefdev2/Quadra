@@ -92,45 +92,37 @@ pub fn replace_directory(new_contents: &Path, destination: &Path) -> anyhow::Res
 }
 
 pub fn stop_others_from_writing(directory: &Path) -> anyhow::Result<()> {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = directory;
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        const GROUP_AND_OTHERS_WRITE: u32 = 0o022;
+    const GROUP_AND_OTHERS_WRITE: u32 = 0o022;
 
-        // Use an explicit stack instead of recursion to avoid stack overflow
-        // and reduce function call overhead
-        let mut stack = vec![directory.to_path_buf()];
+    // Use an explicit stack instead of recursion to avoid stack overflow
+    // and reduce function call overhead
+    let mut stack = vec![directory.to_path_buf()];
 
-        while let Some(current_dir) = stack.pop() {
-            let Ok(entries) = fs::read_dir(&current_dir) else {
+    while let Some(current_dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current_dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let Ok(metadata) = fs::symlink_metadata(&path) else {
-                    continue;
-                };
-                if metadata.is_symlink() {
-                    continue;
-                }
-                let mode = metadata.permissions().mode();
-                if mode & GROUP_AND_OTHERS_WRITE != 0 {
-                    let _ = fs::set_permissions(
-                        &path,
-                        fs::Permissions::from_mode(mode & !GROUP_AND_OTHERS_WRITE),
-                    );
-                }
-                if metadata.is_dir() {
-                    stack.push(path);
-                }
+            if metadata.is_symlink() {
+                continue;
+            }
+            let mode = metadata.permissions().mode();
+            if mode & GROUP_AND_OTHERS_WRITE != 0 {
+                let _ = fs::set_permissions(
+                    &path,
+                    fs::Permissions::from_mode(mode & !GROUP_AND_OTHERS_WRITE),
+                );
+            }
+            if metadata.is_dir() {
+                stack.push(path);
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 pub fn remove_directory_if_present(directory: &Path) -> anyhow::Result<()> {

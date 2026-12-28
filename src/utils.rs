@@ -140,19 +140,7 @@ pub fn find_in_path(program: &str) -> Option<PathBuf> {
 
 pub fn is_executable_file(path: &std::path::Path) -> bool {
     path.metadata()
-        .is_ok_and(|metadata| metadata.is_file() && is_executable(metadata.permissions()))
-}
-
-fn is_executable(permissions: std::fs::Permissions) -> bool {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = permissions;
-        true
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        permissions.mode() & 0o111 != 0
-    }
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 pub fn path_for_display(path: &std::path::Path) -> String {
